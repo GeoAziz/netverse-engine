@@ -1,8 +1,8 @@
 import requests
 import os
 
-# Assume the backend is running on localhost:8000
-API_URL = os.getenv("API_URL", "http://localhost:8000")
+# Assume the backend is running on the Compose host port.
+API_URL = os.getenv("API_URL", "http://localhost:18000")
 
 def test_health_check():
     """Tests if the /health endpoint is operational and returns a healthy status."""

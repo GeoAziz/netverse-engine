@@ -1,7 +1,15 @@
 # src/backend/main.py
 
-from fastapi import FastAPI
+import asyncio
+import logging
+import time
 from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.requests import Request
 from api_gateway.endpoints import (
     auth,
     logs,
@@ -15,18 +23,35 @@ from api_gateway.endpoints import (
     devices,
     control_device,
     users,
+    incidents,
+    network,
+    detection_rules,
+    enforcement,
+    agents,
+    ai_assistant,
+    agent_gateway,
 )
 from core.config import settings
 from services import firebase_admin
+import firebase_admin as fb_admin
 from services.message_queue import message_queue
 from services.network_capture import network_capture
 from starlette.middleware.cors import CORSMiddleware
-import asyncio
-import logging
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(levelname)s:%(name)s:%(message)s')
 logger = logging.getLogger(__name__)
+
+HTTP_REQUESTS = Counter(
+    "netverse_http_requests",
+    "HTTP requests handled by the backend.",
+    ("method", "path", "status"),
+)
+HTTP_REQUEST_DURATION = Histogram(
+    "netverse_http_request_duration_seconds",
+    "HTTP request duration in seconds.",
+    ("method", "path"),
+)
 
 # Initialize Firebase Admin SDK - this is crucial to do before anything else
 firebase_admin.initialize_firebase_admin()
@@ -75,6 +100,29 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+
+@app.middleware("http")
+async def collect_http_metrics(
+    request: Request, call_next: RequestResponseEndpoint
+) -> Response:
+    if request.url.path == "/metrics":
+        return await call_next(request)
+
+    started_at = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", "unmatched")
+        HTTP_REQUESTS.labels(request.method, route_path, str(status_code)).inc()
+        HTTP_REQUEST_DURATION.labels(request.method, route_path).observe(
+            time.perf_counter() - started_at
+        )
+
+
 # Set all CORS enabled origins
 if settings.cors_origins_list:
     app.add_middleware(
@@ -102,11 +150,39 @@ async def health_check():
     return {
         "status": "healthy",
         "services": {
-            "firebase": "connected" if firebase_admin._apps else "disconnected",
+            "firebase": "connected" if fb_admin._apps else "disconnected",
             "capture": "ready" if network_capture else "unavailable",
             "message_queue": "ready" if message_queue.redis_client else "unavailable"
         }
     }
+
+
+@app.get("/health/live", tags=["Health"])
+async def health_live():
+    """Liveness probe: returns 200 if FastAPI process is responsive."""
+    return {"status": "alive"}
+
+
+@app.get("/health/ready", tags=["Health"])
+async def health_ready():
+    """Readiness probe: returns 503 if critical dependencies (Firebase, Redis) are unavailable."""
+    from fastapi.responses import JSONResponse
+    firebase_ok = bool(fb_admin._apps)
+    redis_ok = bool(message_queue.redis_client)
+    ready = firebase_ok and redis_ok
+    payload = {
+        "status": "ready" if ready else "degraded",
+        "dependencies": {
+            "firebase": "connected" if firebase_ok else "disconnected",
+            "redis": "connected" if redis_ok else "disconnected",
+        },
+    }
+    return JSONResponse(status_code=200 if ready else 503, content=payload)
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 # Include routers from the api_gateway
@@ -122,6 +198,13 @@ app.include_router(alerts.router, prefix=settings.API_V1_STR, tags=["Alerts"])
 app.include_router(devices.router, prefix=settings.API_V1_STR, tags=["Devices"])
 app.include_router(control_device.router, prefix=settings.API_V1_STR, tags=["Device Control"])
 app.include_router(users.router, prefix=settings.API_V1_STR, tags=["User Management"])
+app.include_router(incidents.router, prefix=settings.API_V1_STR, tags=["Incident Management"])
+app.include_router(network.router, prefix=settings.API_V1_STR, tags=["Network"])
+app.include_router(detection_rules.router, prefix=settings.API_V1_STR, tags=["Detection Rules"])
+app.include_router(enforcement.router, prefix=settings.API_V1_STR, tags=["Enforcement"])
+app.include_router(agents.router, prefix=settings.API_V1_STR, tags=["Agent Registry"])
+app.include_router(ai_assistant.router, prefix=settings.API_V1_STR, tags=["AI Assistant"])
+app.include_router(agent_gateway.router)
 
 
 if __name__ == "__main__":

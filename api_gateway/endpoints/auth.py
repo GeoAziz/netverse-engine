@@ -29,31 +29,19 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> AuthUser:
         email = decoded_token.get('email')
         role = decoded_token.get("role", "viewer") 
         
-        # If user has no role claim, it's their first login. Assign one.
+        # If user has no role claim, default to least-privilege 'viewer'.
+        # Initial admin accounts must be provisioned explicitly via scripts/seed_users.py.
         if "role" not in decoded_token:
-            logger.info(f"No role found for user {email}. Assigning default role.")
-            
+            logger.info(f"No role found for user {email}. Assigning default 'viewer' role.")
+            new_role = "viewer"
             db = firestore.client()
             users_ref = db.collection("users")
-            all_users_snapshot = list(users_ref.stream())
-
-            # The very first user in the system gets to be admin
-            if not all_users_snapshot or (len(all_users_snapshot) == 1 and all_users_snapshot[0].id == uid):
-                new_role = "admin"
-                logger.info(f"User {email} is the first user. Promoting to 'admin'.")
-            else:
-                new_role = "analyst"
-                logger.info(f"Assigning new user {email} the default role of 'analyst'.")
-
-            # Set the custom claim and update Firestore
             auth.set_custom_user_claims(uid, {'role': new_role})
-            user_doc_ref = users_ref.document(uid)
-            user_doc_ref.set({
+            users_ref.document(uid).set({
                 'uid': uid,
                 'email': email,
                 'role': new_role,
             }, merge=True)
-            
             role = new_role
 
         return AuthUser(uid=uid, email=email, role=role)
@@ -76,7 +64,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> AuthUser:
         logger.error(f"An unexpected error occurred during authentication: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An unexpected error occurred during authentication: {e}",
+            detail="An unexpected error occurred during authentication.",
         )
 
 
@@ -99,6 +87,33 @@ require_viewer = require_role(["admin", "analyst", "viewer"])
 
 
 @router.get("/users/me", response_model=AuthUser, dependencies=[Depends(require_viewer)])
+async def read_users_me(current_user: AuthUser = Depends(get_current_user)):
+    return current_user
+
+
+WS_TICKET_TTL_SECONDS = 30
+
+
+@router.post("/auth/ws-ticket")
+async def create_ws_ticket(current_user: AuthUser = Depends(require_viewer)):
+    """Issue a short-lived (30s), single-use WebSocket authentication ticket."""
+    import json
+    import secrets
+    from services.message_queue import message_queue
+
+    if not message_queue.redis_client:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WebSocket ticket store unavailable",
+        )
+
+    ticket = secrets.token_urlsafe(32)
+    payload = {"uid": current_user.uid, "email": current_user.email, "role": current_user.role}
+    await message_queue.redis_client.set(
+        f"ws_ticket:{ticket}", json.dumps(payload), ex=WS_TICKET_TTL_SECONDS
+    )
+
+    return {"ticket": ticket, "expires_in": WS_TICKET_TTL_SECONDS}
 async def read_users_me(current_user: AuthUser = Depends(get_current_user)):
     """
     A protected endpoint that returns the current authenticated user's details, including their role.

@@ -5,10 +5,12 @@ import asyncio
 import json
 import sys
 import os
+import pytest
 
 # Add the backend directory to the path
 sys.path.append('/home/devmahnx/projects/Zizo_NetVerse/src/backend')
 
+@pytest.mark.asyncio
 async def test_services():
     """Test all backend services."""
     print("🔥 Testing Zizo_NetVerse Backend Services...")

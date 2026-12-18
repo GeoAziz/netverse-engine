@@ -82,6 +82,10 @@ async def authenticate_websocket(websocket: WebSocket, token: str = None) -> dic
         # Use the same authentication logic as the REST endpoints
         from firebase_admin import auth
         decoded_token = auth.verify_id_token(token, check_revoked=True)
+        role = decoded_token.get("role", "viewer")
+        if role not in {"admin", "analyst", "viewer"}:
+            await websocket.close(code=4003, reason="Insufficient role permissions")
+            raise HTTPException(status_code=403, detail="Insufficient role permissions")
         return decoded_token
     except Exception as e:
         await websocket.close(code=4003, reason="Invalid authentication token")

@@ -1,8 +1,11 @@
+import os
 import requests
 
-API = "http://localhost:8000/api/v1"
+API = f"{os.getenv('API_URL', 'http://localhost:18000').rstrip('/')}/api/v1"
 
-def test_incident_report():
-    # This assumes an endpoint exists for incident reporting (adjust as needed)
-    r = requests.post(f"{API}/incident/report", json={"incident": {"type": "test", "description": "test incident"}})
-    assert r.status_code in (200, 201, 404)  # Accept 404 if not implemented
+def test_incident_report_requires_authentication():
+    r = requests.post(
+        f"{API}/incidents",
+        json={"title": "Test incident", "description": "Test"},
+    )
+    assert r.status_code == 401

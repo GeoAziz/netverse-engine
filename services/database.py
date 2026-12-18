@@ -1,8 +1,8 @@
 # src/backend/services/database.py
 
 from influxdb_client import InfluxDBClient, Point, WritePrecision
-from influxdb_client.client.write_api import SYNCHRONOUS
-from datetime import datetime
+from influxdb_client.client.write_api import WriteOptions
+from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 import json
 import logging
@@ -29,7 +29,9 @@ class InfluxDBService:
                 token=settings.INFLUXDB_TOKEN,
                 org=settings.INFLUXDB_ORG
             )
-            self.write_api = self.client.write_api(write_options=SYNCHRONOUS)
+            self.write_api = self.client.write_api(
+                write_options=WriteOptions(batch_size=500, flush_interval=1000)
+            )
             self.query_api = self.client.query_api()
             logger.info("InfluxDB client initialized successfully")
         except Exception as e:
@@ -54,13 +56,12 @@ class InfluxDBService:
             point = (
                 Point("network_traffic")
                 .tag("protocol", log_data.get("protocol", "unknown"))
-                .tag("source_ip", log_data.get("source_ip", "unknown"))
-                .tag("dest_ip", log_data.get("dest_ip", "unknown"))
+                .field("source_ip", log_data.get("source_ip", "unknown"))
+                .field("dest_ip", log_data.get("dest_ip", "unknown"))
                 .field("source_port", log_data.get("source_port", 0))
                 .field("dest_port", log_data.get("dest_port", 0))
                 .field("length", log_data.get("length", 0))
                 .field("summary", log_data.get("summary", ""))
-                .field("raw_data", json.dumps(log_data))
                 .time(datetime.fromisoformat(log_data.get("timestamp")), WritePrecision.MS)
             )
             
@@ -80,7 +81,8 @@ class InfluxDBService:
         limit: int = 100, 
         start_time: Optional[str] = None,
         end_time: Optional[str] = None,
-        protocol_filter: Optional[str] = None
+        protocol_filter: Optional[str] = None,
+        offset: int = 0,
     ) -> List[Dict[str, Any]]:
         """
         Query network logs from InfluxDB.
@@ -96,21 +98,37 @@ class InfluxDBService:
         """
         if not self.client or not self.query_api:
             logger.error("InfluxDB client not initialized")
-            return []
+            raise RuntimeError("InfluxDB is unavailable")
             
         try:
+            if not 1 <= limit <= 10000 or not 0 <= offset <= 10000:
+                raise ValueError("Invalid InfluxDB query bounds")
+            allowed_protocols = {"TCP", "UDP", "ICMP", "UNKNOWN"}
+            if protocol_filter and protocol_filter.upper() not in allowed_protocols:
+                raise ValueError("Unsupported protocol filter")
+
+            def flux_time(value: str) -> str:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    raise ValueError("Timestamp must include a timezone")
+                return parsed.astimezone(timezone.utc).isoformat()
+
             # Build the Flux query
             time_range = ""
             if start_time and end_time:
-                time_range = f'|> range(start: {start_time}, stop: {end_time})'
+                time_range = (
+                    f'|> range(start: time(v: "{flux_time(start_time)}"), '
+                    f'stop: time(v: "{flux_time(end_time)}"))'
+                )
             elif start_time:
-                time_range = f'|> range(start: {start_time})'
+                time_range = f'|> range(start: time(v: "{flux_time(start_time)}"))'
             else:
                 time_range = '|> range(start: -1h)'  # Default to last hour
             
             protocol_filter_query = ""
             if protocol_filter:
-                protocol_filter_query = f'|> filter(fn: (r) => r.protocol == "{protocol_filter}")'
+                protocol = protocol_filter.upper()
+                protocol_filter_query = f'|> filter(fn: (r) => r.protocol == "{protocol}")'
             
             query = f'''
             from(bucket: "{settings.INFLUXDB_BUCKET}")
@@ -118,8 +136,8 @@ class InfluxDBService:
                 |> filter(fn: (r) => r._measurement == "network_traffic")
                 {protocol_filter_query}
                 |> pivot(rowKey:["_time"], columnKey: ["_field"], valueColumn: "_value")
-                |> limit(n: {limit})
                 |> sort(columns: ["_time"], desc: true)
+                |> limit(n: {limit}, offset: {offset})
             '''
             
             result = self.query_api.query(org=settings.INFLUXDB_ORG, query=query)
@@ -144,7 +162,7 @@ class InfluxDBService:
             
         except Exception as e:
             logger.error(f"Failed to query InfluxDB: {e}")
-            return []
+            raise RuntimeError("InfluxDB query failed") from e
     
     def close(self):
         """Close the InfluxDB client connection."""
