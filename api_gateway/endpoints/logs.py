@@ -145,8 +145,8 @@ async def get_logs_summary(
     Returns statistics like packet count by protocol, top source/dest IPs, etc.
     """
     try:
-        # Calculate time range
-        end_time = datetime.now()
+        # Calculate time range (UTC-aware for InfluxDB Flux)
+        end_time = datetime.now(timezone.utc)
         start_time = end_time - timedelta(hours=hours)
         
         # Get logs for the time period

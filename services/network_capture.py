@@ -175,15 +175,21 @@ class NetworkCaptureService:
             return
             
         interface = interface or settings.NETWORK_INTERFACE
-        
+
         logger.info(f"Starting packet capture on interface: {interface}")
-        
+
         try:
-            # Validate interface exists
+            # Support comma-separated interfaces, "any", or single interface
             available_interfaces = get_if_list()
-            if interface not in available_interfaces:
-                logger.error(f"Interface {interface} not found. Available: {available_interfaces}")
-                return
+            requested = [iface.strip() for iface in interface.split(",") if iface.strip()]
+            if requested == ["any"]:
+                iface_arg: Any = "any"
+            else:
+                valid = [iface for iface in requested if iface in available_interfaces]
+                if not valid:
+                    logger.error(f"Interface(s) {requested} not found. Available: {available_interfaces}")
+                    return
+                iface_arg = valid[0] if len(valid) == 1 else valid
                 
             self.is_capturing = True
             self.packet_count = 0
@@ -237,7 +243,7 @@ class NetworkCaptureService:
                     self._loop.call_soon_threadsafe(_enqueue_packet, packet_data)
 
             self._sniffer = AsyncSniffer(
-                iface=interface,
+                iface=iface_arg,
                 prn=packet_handler,
                 store=0,
             )

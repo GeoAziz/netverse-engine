@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     INCIDENT_STORE_BACKEND: str = "json"
     
     # InfluxDB Configuration
-    INFLUXDB_URL: str = "http://localhost:8086"
+    INFLUXDB_URL: str = "http://localhost:18086"
     INFLUXDB_TOKEN: str = "your-influxdb-token-here"
     INFLUXDB_ORG: str = "zizo-netverse"
     INFLUXDB_BUCKET: str = "network-logs"
@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379"
     
     # Network Capture Configuration
-    NETWORK_INTERFACE: str = "eth0"
+    NETWORK_INTERFACE: str = "wlp3s0"
     CAPTURE_ENABLED: bool = True
     
     # CORS Origins (comma-separated string)
