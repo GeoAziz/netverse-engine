@@ -1,6 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 
-from api_gateway.endpoints.auth import AuthUser, require_admin, require_analyst
+from api_gateway.endpoints.auth import (
+    AuthUser, require_enforcement_approve, require_enforcement_policy_manage,
+    require_enforcement_propose, require_enforcement_read, require_enforcement_rollback,
+)
 from schemas.governance import (
     ApprovalDecision,
     EnforcementActionRequest,
@@ -19,7 +22,7 @@ _POLICIES_KEY = "nv:enforcement_policies"
 @router.post("/enforcement/actions", status_code=202)
 async def submit_action(
     req: EnforcementActionRequest,
-    user: AuthUser = Depends(require_analyst),
+    user: AuthUser = Depends(require_enforcement_propose),
 ):
     action = enforcement_service.submit(
         req.action_type, req.target, req.reason,
@@ -40,7 +43,7 @@ async def submit_action(
 async def decide_approval(
     approval_id: str,
     decision: ApprovalDecision,
-    user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_enforcement_approve),
 ):
     try:
         approval = enforcement_service.approve(
@@ -62,7 +65,7 @@ async def decide_approval(
 
 
 @router.get("/enforcement/actions/{action_id}")
-async def get_action(action_id: str, user: AuthUser = Depends(require_analyst)):
+async def get_action(action_id: str, user: AuthUser = Depends(require_enforcement_read)):
     action = enforcement_service.get_action(action_id)
     if not action:
         raise HTTPException(status_code=404, detail="Action not found")
@@ -72,7 +75,7 @@ async def get_action(action_id: str, user: AuthUser = Depends(require_analyst)):
 @router.post("/enforcement/rollback")
 async def rollback(
     req: RollbackRequest,
-    user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_enforcement_rollback),
 ):
     action = enforcement_service.get_action(req.action_id)
     if not action:
@@ -92,7 +95,7 @@ async def rollback(
 @router.post("/enforcement/policies", response_model=PolicyRule)
 async def create_policy(
     policy: PolicyRule,
-    user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_enforcement_policy_manage),
 ):
     if message_queue.redis_client:
         await message_queue.redis_client.hset(
@@ -104,7 +107,7 @@ async def create_policy(
 
 
 @router.get("/enforcement/policies", response_model=list[PolicyRule])
-async def list_policies(user: AuthUser = Depends(require_analyst)):
+async def list_policies(user: AuthUser = Depends(require_enforcement_read)):
     if message_queue.redis_client:
         rows = await message_queue.redis_client.hgetall(_POLICIES_KEY)
         return [PolicyRule.model_validate_json(v) for v in rows.values()]

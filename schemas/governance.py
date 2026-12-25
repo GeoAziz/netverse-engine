@@ -69,12 +69,22 @@ class RollbackRecord(BaseModel):
     result: Dict[str, Any] = Field(default_factory=dict)
 
 
+class ProvenanceState(BaseModel):
+    state: Literal["LIVE", "DEGRADED", "SIMULATION", "STALE", "NO_DATA", "RESTRICTED", "ERROR"]
+    source: str
+    collected_at: str = Field(default_factory=utcnow)
+    freshness_seconds: Optional[int] = None
+    detail: Optional[str] = None
+
+
 class AuditRecord(BaseModel):
     record_id: str
+    org_id: str = "default"
     actor_uid: str
     action: str
     target: str
     outcome: str
+    is_simulation: bool = False
     evidence_ids: List[str] = Field(default_factory=list)
     timestamp: str = Field(default_factory=utcnow)
     metadata: Dict[str, Any] = Field(default_factory=dict)

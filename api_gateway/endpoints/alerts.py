@@ -12,11 +12,12 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 import requests
 
-from .auth import get_current_user, require_viewer
-from .auth import AuthUser, require_analyst
+from .auth import get_current_user, require_security_observe
+from .auth import AuthUser, require_security_operate
 from services.message_queue import message_queue
 from services.audit_logger import record_audit_event
 from schemas.observatory import AlertRecord
+from api_gateway.rbac import Capability, capabilities_for
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -35,7 +36,7 @@ async def verify_alert_caller(request: Request):
     if auth_header.startswith("Bearer "):
         token = auth_header.split(" ", 1)[1]
         user = await get_current_user(token=token)
-        if user.role not in ("admin", "analyst"):
+        if Capability.SECURITY_OPERATE not in capabilities_for(user.role):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role")
         return user
 
@@ -77,7 +78,7 @@ async def verify_alert_caller(request: Request):
     return None
 
 
-@router.get("/alerts", tags=["Alerts"], dependencies=[Depends(require_viewer)])
+@router.get("/alerts", tags=["Alerts"], dependencies=[Depends(require_security_observe)])
 async def list_alerts():
     alerts = []
     if message_queue.redis_client:
@@ -105,7 +106,7 @@ async def _save_alert(alert: dict):
 
 
 @router.post("/alerts", tags=["Alerts"], status_code=201)
-async def create_alert(payload: dict, current_user: AuthUser = Depends(require_analyst)):
+async def create_alert(payload: dict, current_user: AuthUser = Depends(require_security_operate)):
     now = datetime.now(timezone.utc).isoformat()
     alert_id = str(payload.pop("alert_id", "") or f"alert-{uuid.uuid4()}")
     evidence_id = str(payload.pop("evidence_id", "") or f"evidence-{uuid.uuid4()}")
@@ -144,7 +145,7 @@ async def _load_alert(alert_id: str) -> Optional[dict]:
 
 
 @router.get("/alerts/{alert_id}", tags=["Alerts"])
-async def get_alert(alert_id: str, current_user: AuthUser = Depends(require_viewer)):
+async def get_alert(alert_id: str, current_user: AuthUser = Depends(require_security_observe)):
     alert = await _load_alert(alert_id)
     if alert is None:
         raise HTTPException(status_code=404, detail="Alert not found")
@@ -155,7 +156,7 @@ async def get_alert(alert_id: str, current_user: AuthUser = Depends(require_view
 async def update_alert_lifecycle(
     alert_id: str,
     payload: dict,
-    current_user: AuthUser = Depends(require_analyst),
+    current_user: AuthUser = Depends(require_security_operate),
 ):
     existing = await _load_alert(alert_id)
     if existing is None:
@@ -183,7 +184,7 @@ async def update_alert_lifecycle(
 async def transition_alert_lifecycle(
     alert_id: str,
     payload: dict,
-    current_user: AuthUser = Depends(require_analyst),
+    current_user: AuthUser = Depends(require_security_operate),
 ):
     return await update_alert_lifecycle(alert_id, payload, current_user)
 

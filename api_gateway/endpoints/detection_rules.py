@@ -5,7 +5,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .auth import AuthUser, require_admin, require_analyst, require_viewer
+from .auth import AuthUser, require_security_observe, require_security_operate
 from schemas.observatory import DetectionRule
 from services.audit_logger import record_audit_event
 from services.message_queue import message_queue
@@ -39,7 +39,7 @@ async def _save_rule(rule: dict):
 @router.get("/detection-rules")
 async def list_detection_rules(
     enabled: Optional[bool] = None,
-    current_user: AuthUser = Depends(require_viewer),
+    current_user: AuthUser = Depends(require_security_observe),
 ):
     rules = await _load_rules()
     if enabled is not None:
@@ -50,7 +50,7 @@ async def list_detection_rules(
 @router.get("/detection-rules/{rule_id}")
 async def get_detection_rule(
     rule_id: str,
-    current_user: AuthUser = Depends(require_viewer),
+    current_user: AuthUser = Depends(require_security_observe),
 ):
     rules = await _load_rules()
     for rule in rules:
@@ -62,7 +62,7 @@ async def get_detection_rule(
 @router.post("/detection-rules", status_code=201)
 async def create_detection_rule(
     payload: dict,
-    current_user: AuthUser = Depends(require_analyst),
+    current_user: AuthUser = Depends(require_security_operate),
 ):
     now = _now()
     rule_id = str(payload.pop("rule_id", "") or f"rule-{uuid.uuid4()}")
@@ -87,7 +87,7 @@ async def create_detection_rule(
 async def update_detection_rule(
     rule_id: str,
     payload: dict,
-    current_user: AuthUser = Depends(require_analyst),
+    current_user: AuthUser = Depends(require_security_operate),
 ):
     rules = await _load_rules()
     existing = next((rule for rule in rules if rule.get("rule_id") == rule_id), None)
@@ -117,5 +117,5 @@ async def update_detection_rule(
 
 # Compatibility aliases for clients that use "rules" terminology.
 @router.get("/rules")
-async def list_rules(current_user: AuthUser = Depends(require_viewer)):
+async def list_rules(current_user: AuthUser = Depends(require_security_observe)):
     return await list_detection_rules(current_user=current_user)

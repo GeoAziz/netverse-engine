@@ -2,7 +2,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api_gateway.endpoints.auth import AuthUser, require_viewer
+from api_gateway.endpoints.auth import AuthUser, require_ai_analyze
 from schemas.governance import PacketAnalysisRequest
 from services.gemini import (
     GeminiNotConfiguredError,
@@ -16,7 +16,7 @@ router = APIRouter()
 @router.post("/ai-analysis/analyze-packet")
 async def analyze_packet(
     request: PacketAnalysisRequest,
-    _user: AuthUser = Depends(require_viewer),
+    _user: AuthUser = Depends(require_ai_analyze),
 ):
     packet = request.packet_data.model_dump(exclude_none=True)
     if not packet:

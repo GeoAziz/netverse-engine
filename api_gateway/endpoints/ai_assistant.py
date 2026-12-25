@@ -1,7 +1,7 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException
 
-from api_gateway.endpoints.auth import AuthUser, require_viewer
+from api_gateway.endpoints.auth import AuthUser, require_ai_analyze
 from schemas.governance import (
     AssistantQueryRequest,
     AssistantQueryResponse,
@@ -28,7 +28,7 @@ def _action_language(text: str) -> bool:
 @router.post("/ai/assistant/query", response_model=AssistantQueryResponse)
 async def assistant_query(
     req: AssistantQueryRequest,
-    user: AuthUser = Depends(require_viewer),
+    user: AuthUser = Depends(require_ai_analyze),
 ):
     if _action_language(req.question):
         raise HTTPException(
@@ -106,6 +106,6 @@ async def assistant_query(
 @router.post("/ai/assistant/analyze", response_model=AssistantQueryResponse)
 async def assistant_analyze(
     req: AssistantQueryRequest,
-    user: AuthUser = Depends(require_viewer),
+    user: AuthUser = Depends(require_ai_analyze),
 ):
     return await assistant_query(req, user)

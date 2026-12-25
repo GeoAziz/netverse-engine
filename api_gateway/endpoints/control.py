@@ -5,12 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, IPvAnyAddress
 
 from services.rate_limiter import enforce_rate_limit
-from .auth import require_role
+from .auth import require_enforcement_propose
 
 logger = logging.getLogger(__name__)
-
-# Create the dependency instance for analyst or admin
-require_analyst = require_role(["analyst", "admin"])
 
 router = APIRouter()
 
@@ -27,7 +24,7 @@ class BlockIPRequest(BaseModel):
 async def block_ip(
     request: BlockIPRequest,
     req: Request,
-    user=Depends(require_analyst),
+    user=Depends(require_enforcement_propose),
     _: None = Depends(rate_limiter),
 ):
     """

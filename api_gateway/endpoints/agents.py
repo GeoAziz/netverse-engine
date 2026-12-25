@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from api_gateway.endpoints.auth import AuthUser, require_admin, require_viewer
+from api_gateway.endpoints.auth import AuthUser, require_network_agent_manage, require_network_observe
 from schemas.governance import (
     AgentHeartbeat,
     AgentRegistration,
@@ -51,7 +51,7 @@ class AgentCertificateRotationRequest(BaseModel):
 
 
 @router.post("/agents/register", response_model=AgentRegistration, status_code=201)
-async def register_agent(req: AgentRegistration, user: AuthUser = Depends(require_admin)):
+async def register_agent(req: AgentRegistration, user: AuthUser = Depends(require_network_agent_manage)):
     if req.status == "revoked":
         raise HTTPException(status_code=400, detail="New registration cannot be revoked")
     if req.agent_type == "observation":
@@ -62,7 +62,7 @@ async def register_agent(req: AgentRegistration, user: AuthUser = Depends(requir
 
 
 @router.post("/agents/{agent_id}/heartbeat", response_model=AgentRegistration)
-async def heartbeat(agent_id: str, req: AgentHeartbeat, user: AuthUser = Depends(require_viewer)):
+async def heartbeat(agent_id: str, req: AgentHeartbeat, user: AuthUser = Depends(require_network_observe)):
     agent = await _get_agent(agent_id)
     if not agent or agent.status == "revoked":
         raise HTTPException(status_code=404, detail="Agent not registered or revoked")
@@ -76,7 +76,7 @@ async def heartbeat(agent_id: str, req: AgentHeartbeat, user: AuthUser = Depends
 async def revoke_agent(
     agent_id: str,
     req: AgentRevocationRequest,
-    user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_network_agent_manage),
 ):
     agent = await _get_agent(agent_id)
     if not agent:
@@ -97,7 +97,7 @@ async def revoke_agent(
 async def rotate_agent_certificate(
     agent_id: str,
     req: AgentCertificateRotationRequest,
-    user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_network_agent_manage),
 ):
     agent = await _get_agent(agent_id)
     if not agent:
@@ -117,7 +117,7 @@ async def rotate_agent_certificate(
 
 
 @router.get("/agents", response_model=list[AgentRegistration])
-async def list_agents(user: AuthUser = Depends(require_viewer)):
+async def list_agents(user: AuthUser = Depends(require_network_observe)):
     if message_queue.redis_client:
         rows = await message_queue.redis_client.hgetall(_AGENTS_KEY)
         return [AgentRegistration.model_validate_json(v) for v in rows.values()]

@@ -14,7 +14,8 @@ from typing import Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from .auth import AuthUser, require_analyst, require_viewer
+from .auth import AuthUser, require_network_diagnose, require_network_observe
+from api_gateway.rbac import Capability, capabilities_for
 from schemas.observatory import ProbeProtocol, TraceRoute
 from services.audit_logger import record_audit_event
 from services.message_queue import message_queue
@@ -101,7 +102,7 @@ def _signed_command(command: Dict[str, Any]) -> Dict[str, Any]:
 @router.post("/network/trace", status_code=202)
 async def start_trace(
     req: TraceCreateRequest,
-    current_user: AuthUser = Depends(require_analyst),
+    current_user: AuthUser = Depends(require_network_diagnose),
 ):
     """Queue an authenticated trace for an allowlisted destination."""
     client = message_queue.redis_client
@@ -169,7 +170,7 @@ async def start_trace(
 
 
 @router.get("/network/trace/{trace_id}", response_model=TraceRoute)
-async def get_trace(trace_id: str, current_user: AuthUser = Depends(require_viewer)):
+async def get_trace(trace_id: str, current_user: AuthUser = Depends(require_network_observe)):
     """Retrieve the persisted trace; only its owner or an admin may read it."""
     client = message_queue.redis_client
     if client is None:
@@ -181,13 +182,16 @@ async def get_trace(trace_id: str, current_user: AuthUser = Depends(require_view
         trace = TraceRoute.model_validate_json(raw)
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=500, detail="Stored trace is invalid") from exc
-    if trace.requested_by != current_user.uid and current_user.role != "admin":
+    if (
+        trace.requested_by != current_user.uid
+        and Capability.NETWORK_DIAGNOSTIC_MANAGE not in capabilities_for(current_user.role)
+    ):
         raise HTTPException(status_code=403, detail="Not authorized to view another user's trace")
     return trace
 
 
 @router.delete("/network/trace/{trace_id}")
-async def cancel_trace(trace_id: str, current_user: AuthUser = Depends(require_analyst)):
+async def cancel_trace(trace_id: str, current_user: AuthUser = Depends(require_network_diagnose)):
     """Persist cancellation and deliver a signed cancellation command."""
     client = message_queue.redis_client
     if client is None:
@@ -196,7 +200,10 @@ async def cancel_trace(trace_id: str, current_user: AuthUser = Depends(require_a
     if raw is None:
         raise HTTPException(status_code=404, detail="Trace not found")
     trace = TraceRoute.model_validate_json(raw)
-    if trace.requested_by != current_user.uid and current_user.role != "admin":
+    if (
+        trace.requested_by != current_user.uid
+        and Capability.NETWORK_DIAGNOSTIC_MANAGE not in capabilities_for(current_user.role)
+    ):
         raise HTTPException(status_code=403, detail="Not authorized to cancel another user's trace")
     if trace.status in ("queued", "running"):
         command = _signed_command({
@@ -423,31 +430,31 @@ async def get_flow_observations(limit: int = 500) -> Dict[str, Any]:
 
 
 @router.get("/network/sockets")
-async def list_network_sockets(current_user: AuthUser = Depends(require_viewer)):
+async def list_network_sockets(current_user: AuthUser = Depends(require_network_observe)):
     return get_socket_observations()
 
 
 @router.get("/observability/sockets")
-async def list_observability_sockets(current_user: AuthUser = Depends(require_viewer)):
+async def list_observability_sockets(current_user: AuthUser = Depends(require_network_observe)):
     return get_socket_observations()
 
 
 @router.get("/network/processes")
-async def list_network_processes(limit: int = Query(200, ge=1, le=1000), current_user: AuthUser = Depends(require_viewer)):
+async def list_network_processes(limit: int = Query(200, ge=1, le=1000), current_user: AuthUser = Depends(require_network_observe)):
     # FastAPI normally requires Query for primitive validation; accept Field default for compatibility.
     return get_process_observations(limit=int(limit))
 
 
 @router.get("/observability/processes")
-async def list_observability_processes(limit: int = Query(200, ge=1, le=1000), current_user: AuthUser = Depends(require_viewer)):
+async def list_observability_processes(limit: int = Query(200, ge=1, le=1000), current_user: AuthUser = Depends(require_network_observe)):
     return get_process_observations(limit=int(limit))
 
 
 @router.get("/network/flows")
-async def list_network_flows(limit: int = Query(500, ge=1, le=5000), current_user: AuthUser = Depends(require_viewer)):
+async def list_network_flows(limit: int = Query(500, ge=1, le=5000), current_user: AuthUser = Depends(require_network_observe)):
     return await get_flow_observations(limit=int(limit))
 
 
 @router.get("/observability/flows")
-async def list_observability_flows(limit: int = Query(500, ge=1, le=5000), current_user: AuthUser = Depends(require_viewer)):
+async def list_observability_flows(limit: int = Query(500, ge=1, le=5000), current_user: AuthUser = Depends(require_network_observe)):
     return await get_flow_observations(limit=int(limit))

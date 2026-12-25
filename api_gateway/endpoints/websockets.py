@@ -7,6 +7,7 @@ import asyncio
 import logging
 from services.message_queue import message_queue
 from api_gateway.endpoints.auth import get_current_user
+from api_gateway.rbac import Capability, capabilities_for
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -60,48 +61,56 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
-async def authenticate_websocket(websocket: WebSocket, token: str = None) -> dict:
+async def authenticate_websocket(
+    websocket: WebSocket,
+    ticket: str = None,
+    expected_audience: str = "ws:logs:network",
+) -> dict:
     """
-    Authenticate WebSocket connection using Firebase token.
-    
-    Args:
-        websocket: WebSocket connection
-        token: Firebase ID token
-        
-    Returns:
-        User data if authenticated
-        
-    Raises:
-        WebSocketException if authentication fails
+    Authenticate WebSocket connection using a short-lived, single-use, audience-bound Redis ticket.
     """
-    if not token:
-        await websocket.close(code=4001, reason="Missing authentication token")
-        raise HTTPException(status_code=4001, detail="Missing authentication token")
-    
+    if not ticket:
+        await websocket.close(code=4001, reason="Missing authentication ticket")
+        raise HTTPException(status_code=4001, detail="Missing authentication ticket")
+
     try:
-        # Use the same authentication logic as the REST endpoints
-        from firebase_admin import auth
-        decoded_token = auth.verify_id_token(token, check_revoked=True)
-        role = decoded_token.get("role", "viewer")
-        if role not in {"admin", "analyst", "viewer"}:
+        from services.message_queue import message_queue
+        if not message_queue.redis_client:
+            await websocket.close(code=4003, reason="Ticket store unavailable")
+            raise HTTPException(status_code=503, detail="Ticket store unavailable")
+
+        raw_payload = await message_queue.redis_client.getdel(f"ws_ticket:{ticket}")
+        if not raw_payload:
+            await websocket.close(code=4003, reason="Invalid or expired authentication ticket")
+            raise HTTPException(status_code=4003, detail="Invalid or expired authentication ticket")
+
+        payload = json.loads(raw_payload)
+        if payload.get("audience") != expected_audience:
+            await websocket.close(code=4003, reason="Ticket audience mismatch")
+            raise HTTPException(status_code=4003, detail="Ticket audience mismatch")
+
+        role = payload.get("role", "")
+        if Capability.NETWORK_OBSERVE not in capabilities_for(role):
             await websocket.close(code=4003, reason="Insufficient role permissions")
             raise HTTPException(status_code=403, detail="Insufficient role permissions")
-        return decoded_token
-    except Exception as e:
-        await websocket.close(code=4003, reason="Invalid authentication token")
-        raise HTTPException(status_code=4003, detail="Invalid authentication token")
+        return payload
+    except HTTPException:
+        raise
+    except Exception:
+        await websocket.close(code=4003, reason="Invalid authentication ticket")
+        raise HTTPException(status_code=4003, detail="Invalid authentication ticket")
 
 
 @router.websocket("/ws/logs/network")
-async def websocket_network_logs(websocket: WebSocket, token: str = None):
+async def websocket_network_logs(websocket: WebSocket, ticket: str = None):
     """
     WebSocket endpoint for real-time network log streaming.
-    
-    Client should connect with: ws://localhost:8000/api/v1/ws/logs/network?token=<firebase_token>
+
+    Client should connect with: ws://localhost:8000/api/v1/ws/logs/network?ticket=<ws_ticket>
     """
     try:
         # Authenticate the WebSocket connection
-        user_data = await authenticate_websocket(websocket, token)
+        user_data = await authenticate_websocket(websocket, ticket, "ws:logs:network")
         await manager.connect(websocket, user_data)
         
         # Send initial connection confirmation
@@ -165,14 +174,14 @@ async def websocket_network_logs(websocket: WebSocket, token: str = None):
 
 
 @router.websocket("/ws/system/status")
-async def websocket_system_status(websocket: WebSocket, token: str = None):
+async def websocket_system_status(websocket: WebSocket, ticket: str = None):
     """
     WebSocket endpoint for real-time system status updates.
     
     Provides capture statistics, system health, and other operational data.
     """
     try:
-        user_data = await authenticate_websocket(websocket, token)
+        user_data = await authenticate_websocket(websocket, ticket, "ws:system:status")
         await manager.connect(websocket, user_data)
         
         from services.network_capture import network_capture

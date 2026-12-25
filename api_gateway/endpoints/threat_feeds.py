@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
-from .auth import require_admin, require_analyst, require_viewer
+from .auth import require_security_observe, require_threat_intel_manage, require_threat_intel_match
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -108,7 +108,7 @@ def _indicator_matches(feed_indicator: dict, candidate: dict) -> bool:
 @router.post(
     "/threat-feeds/upload",
     tags=["Threat Feeds"],
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_threat_intel_manage)],
 )
 async def upload_threat_feed(file: UploadFile = File(...)):
     filename = f"{uuid4().hex}.feed"
@@ -150,7 +150,7 @@ async def upload_threat_feed(file: UploadFile = File(...)):
     return {"status": "success", "feed_id": filename, "filename": filename, **parsed}
 
 
-@router.get("/threat-feeds/list", tags=["Threat Feeds"], dependencies=[Depends(require_viewer)])
+@router.get("/threat-feeds/list", tags=["Threat Feeds"], dependencies=[Depends(require_security_observe)])
 async def list_threat_feeds():
     try:
         files = sorted(
@@ -172,7 +172,7 @@ def _safe_feed_path(feed_id: str):
     return path
 
 
-@router.post("/threat-feeds/match", tags=["Threat Feeds"], dependencies=[Depends(require_analyst)])
+@router.post("/threat-feeds/match", tags=["Threat Feeds"], dependencies=[Depends(require_threat_intel_match)])
 async def match_threat_feeds(payload: dict):
     """Match supplied indicators against every controlled, parsed threat feed."""
     candidates = payload.get("indicators")
@@ -219,7 +219,7 @@ async def match_threat_feeds(payload: dict):
     }
 
 
-@router.post("/threat-feeds/{feed_id}/match", tags=["Threat Feeds"], dependencies=[Depends(require_analyst)])
+@router.post("/threat-feeds/{feed_id}/match", tags=["Threat Feeds"], dependencies=[Depends(require_threat_intel_match)])
 async def match_one_threat_feed(feed_id: str, payload: dict):
     feed_path = _safe_feed_path(feed_id)
     meta_path = feed_path.with_suffix(".meta.json")

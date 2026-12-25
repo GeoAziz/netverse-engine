@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
-from .auth import require_analyst, require_viewer
+from .auth import require_security_observe, require_security_operate
 from core.config import settings
 from pydantic import BaseModel, Field
 from typing import List, Optional, Literal
@@ -191,7 +191,7 @@ async def list_incidents(
     severity: Optional[IncidentSeverity] = Query(None),
     assignee: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
-    current_user: dict = Depends(require_viewer),
+    current_user: dict = Depends(require_security_observe),
 ):
     incidents = await _store_call(_get_incident_store().list_incidents)
 
@@ -214,7 +214,7 @@ async def list_incidents(
 @router.post("/incidents", response_model=IncidentRecord, status_code=201)
 async def create_incident(
     payload: IncidentCreate,
-    current_user: dict = Depends(require_analyst),
+    current_user: dict = Depends(require_security_operate),
 ):
     actor = current_user.email or current_user.uid
     now = _now_iso()
@@ -249,7 +249,7 @@ async def create_incident(
 @router.get("/incidents/{incident_id}", response_model=IncidentRecord)
 async def get_incident(
     incident_id: str,
-    current_user: dict = Depends(require_viewer),
+    current_user: dict = Depends(require_security_observe),
 ):
     incident = await _store_call(
         _get_incident_store().get_incident, incident_id
@@ -263,7 +263,7 @@ async def get_incident(
 async def update_incident(
     incident_id: str,
     payload: IncidentUpdate,
-    current_user: dict = Depends(require_analyst),
+    current_user: dict = Depends(require_security_operate),
 ):
     actor = current_user.email or current_user.uid
     def apply_update(incident):
@@ -320,7 +320,7 @@ async def update_incident(
 async def add_incident_note(
     incident_id: str,
     payload: NoteCreate,
-    current_user: dict = Depends(require_analyst),
+    current_user: dict = Depends(require_security_operate),
 ):
     actor = current_user.email or current_user.uid
     def add_note(incident):

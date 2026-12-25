@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import ipaddress
 import logging
 
-from api_gateway.endpoints.auth import AuthUser, require_admin, require_viewer
+from api_gateway.endpoints.auth import AuthUser, require_network_capture_operate, require_network_observe
 from services.database import influxdb_service
 from services.network_capture import network_capture
 
@@ -26,7 +26,7 @@ def _parse_aware_time(value: str, field: str) -> datetime:
 
 @router.get("/logs/network", response_model=List[Dict[str, Any]])
 async def get_network_logs(
-    current_user: AuthUser = Depends(require_viewer),
+    current_user: AuthUser = Depends(require_network_observe),
     limit: int = Query(100, ge=1, le=1000, description="Maximum number of logs to return"),
     start_time: Optional[str] = Query(None, description="Start time in ISO format (e.g., 2023-10-27T10:00:00Z)"),
     end_time: Optional[str] = Query(None, description="End time in ISO format"),
@@ -74,6 +74,9 @@ async def get_network_logs(
         
     except HTTPException:
         raise
+    except RuntimeError as e:
+        logger.error(f"Telemetry store unavailable while retrieving network logs: {e}")
+        raise HTTPException(status_code=503, detail="Telemetry store unavailable")
     except Exception as e:
         logger.error(f"Error retrieving network logs: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve network logs")
@@ -81,7 +84,7 @@ async def get_network_logs(
 
 @router.get("/logs/history")
 async def get_network_history(
-    current_user: AuthUser = Depends(require_viewer),
+    current_user: AuthUser = Depends(require_network_observe),
     start_time: Optional[str] = Query(None, description="Inclusive RFC3339 start time"),
     end_time: Optional[str] = Query(None, description="Exclusive RFC3339 end time"),
     protocol: Optional[str] = Query(None),
@@ -136,7 +139,7 @@ async def get_network_history(
 
 @router.get("/logs/summary")
 async def get_logs_summary(
-    current_user: AuthUser = Depends(require_viewer),
+    current_user: AuthUser = Depends(require_network_observe),
     hours: int = Query(24, ge=1, le=168, description="Number of hours to summarize")
 ):
     """
@@ -207,7 +210,7 @@ async def get_logs_summary(
 
 
 @router.get("/capture/status")
-async def get_capture_status(current_user: AuthUser = Depends(require_viewer)):
+async def get_capture_status(current_user: AuthUser = Depends(require_network_observe)):
     """
     Get the current status of the packet capture service.
     """
@@ -221,7 +224,7 @@ async def get_capture_status(current_user: AuthUser = Depends(require_viewer)):
 
 @router.post("/capture/start")
 async def start_capture(
-    current_user: AuthUser = Depends(require_admin),
+    current_user: AuthUser = Depends(require_network_capture_operate),
     interface: Optional[str] = Query(None, description="Network interface to capture on")
 ):
     """
@@ -248,7 +251,7 @@ async def start_capture(
 
 
 @router.post("/capture/stop")
-async def stop_capture(current_user=Depends(require_admin)):
+async def stop_capture(current_user=Depends(require_network_capture_operate)):
     """
     Stop packet capture service.
     """

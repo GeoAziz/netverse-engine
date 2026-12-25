@@ -5,10 +5,10 @@ import os
 from fastapi import APIRouter, Depends, HTTPException, Request
 import requests
 
-from .auth import require_analyst
+from .auth import require_siem_forward
 
 logger = logging.getLogger(__name__)
-router = APIRouter(dependencies=[Depends(require_analyst)])
+router = APIRouter(dependencies=[Depends(require_siem_forward)])
 
 SIEM_WEBHOOK_URL = os.getenv("SIEM_WEBHOOK_URL", "")
 REQUEST_TIMEOUT = 5.0
