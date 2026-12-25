@@ -1,21 +1,10 @@
 import os
 import sys
-import importlib.util
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
-
-main_path = Path(__file__).resolve().parents[2] / "main.py"
-spec = importlib.util.spec_from_file_location(
-    "netverse_backend_metrics_app", main_path
-)
-if spec is None or spec.loader is None:
-    raise ImportError("Unable to load backend application for metrics test")
-main = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = main
-spec.loader.exec_module(main)
+import main
 
 
 def test_metrics_endpoint_reports_route_template_and_request_duration():
