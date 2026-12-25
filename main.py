@@ -30,6 +30,15 @@ from api_gateway.endpoints import (
     agents,
     ai_assistant,
     agent_gateway,
+    operations,
+    analysis,
+    viewer,
+    stakeholder,
+    guest,
+    platform_admin,
+    responder,
+    incidents_v2,
+    command,
 )
 from core.config import settings
 from services import firebase_admin
@@ -165,16 +174,44 @@ async def health_live():
 
 @app.get("/health/ready", tags=["Health"])
 async def health_ready():
-    """Readiness probe: returns 503 if critical dependencies (Firebase, Redis) are unavailable."""
+    """Readiness probe: verifies core dependencies (Firebase, Redis, InfluxDB) and reports sensor state."""
     from fastapi.responses import JSONResponse
+    from services.database import influxdb_service
+
     firebase_ok = bool(fb_admin._apps)
-    redis_ok = bool(message_queue.redis_client)
-    ready = firebase_ok and redis_ok
+
+    redis_ok = False
+    if message_queue.redis_client:
+        try:
+            redis_ok = bool(await message_queue.redis_client.ping())
+        except Exception:
+            redis_ok = False
+
+    influx_ok = False
+    if getattr(influxdb_service, "client", None):
+        try:
+            influx_ok = bool(influxdb_service.client.ping())
+        except Exception:
+            influx_ok = False
+
+    if not settings.CAPTURE_ENABLED:
+        sensor_state = "disabled"
+    elif network_capture and getattr(network_capture, "is_capturing", False):
+        sensor_state = "running"
+    else:
+        sensor_state = "degraded"
+
+    ready = firebase_ok and redis_ok and influx_ok
     payload = {
         "status": "ready" if ready else "degraded",
         "dependencies": {
             "firebase": "connected" if firebase_ok else "disconnected",
             "redis": "connected" if redis_ok else "disconnected",
+            "influxdb": "connected" if influx_ok else "disconnected",
+        },
+        "sensor": {
+            "capture": sensor_state,
+            "interface": settings.NETWORK_INTERFACE,
         },
     }
     return JSONResponse(status_code=200 if ready else 503, content=payload)
@@ -205,6 +242,18 @@ app.include_router(enforcement.router, prefix=settings.API_V1_STR, tags=["Enforc
 app.include_router(agents.router, prefix=settings.API_V1_STR, tags=["Agent Registry"])
 app.include_router(ai_assistant.router, prefix=settings.API_V1_STR, tags=["AI Assistant"])
 app.include_router(agent_gateway.router)
+app.include_router(operations.router, prefix=f"{settings.API_V1_STR}/operations", tags=["Operations"])
+app.include_router(analysis.router, prefix=f"{settings.API_V1_STR}/analysis", tags=["Analysis"])
+app.include_router(viewer.router, prefix=settings.API_V1_STR, tags=["Viewer"])
+app.include_router(stakeholder.router, prefix=settings.API_V1_STR, tags=["Stakeholder"])
+app.include_router(guest.router, prefix=settings.API_V1_STR, tags=["Guest"])
+app.include_router(platform_admin.router, prefix=settings.API_V1_STR, tags=["Platform Admin"])
+app.include_router(responder.router, prefix=settings.API_V1_STR, tags=["Responder"])
+app.include_router(incidents_v2.router, prefix=f"{settings.API_V1_STR}/shared-incidents", tags=["Shared Incidents"])
+app.include_router(command.router, prefix=settings.API_V1_STR, tags=["Command"])
+
+from services.northstar_seed import seed_northstar_default_org
+seed_northstar_default_org("default")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from scapy.all import AsyncSniffer, sniff, Packet, IP, TCP, UDP, ICMP, get_if_li
 import asyncio
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 from services.enrichment import DataEnrichmentService
 from core.config import settings
@@ -42,7 +42,7 @@ class NetworkCaptureService:
             # Basic packet info
             packet_data = {
                 "id": f"pkt-{self.packet_count}",
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "length": len(packet),
                 "summary": packet.summary(),
                 "protocol": "unknown",
