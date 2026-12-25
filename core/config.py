@@ -12,12 +12,15 @@ class Settings(BaseSettings):
 
     # API Keys & Secrets - Made optional to prevent crashing on startup
     GEMINI_API_KEY: Optional[str] = None
+    GEMINI_MODEL: str = "gemini-4-hydrogen"
     FIREBASE_PROJECT_ID: Optional[str] = None
     # New variable for cloud environments to hold the entire JSON content
     FIREBASE_SERVICE_ACCOUNT_JSON: Optional[str] = None
+    FIREBASE_SERVICE_ACCOUNT_FILE: Optional[str] = None
+    INCIDENT_STORE_BACKEND: str = "json"
     
     # InfluxDB Configuration
-    INFLUXDB_URL: str = "http://localhost:8086"
+    INFLUXDB_URL: str = "http://localhost:18086"
     INFLUXDB_TOKEN: str = "your-influxdb-token-here"
     INFLUXDB_ORG: str = "zizo-netverse"
     INFLUXDB_BUCKET: str = "network-logs"
@@ -26,7 +29,7 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379"
     
     # Network Capture Configuration
-    NETWORK_INTERFACE: str = "eth0"
+    NETWORK_INTERFACE: str = "wlp3s0"
     CAPTURE_ENABLED: bool = True
     
     # CORS Origins (comma-separated string)

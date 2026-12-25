@@ -1,10 +1,10 @@
 # src/backend/services/network_capture.py
 
-from scapy.all import sniff, Packet, IP, TCP, UDP, ICMP, get_if_list
+from scapy.all import AsyncSniffer, sniff, Packet, IP, TCP, UDP, ICMP, get_if_list
 import asyncio
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 from services.enrichment import DataEnrichmentService
 from core.config import settings
@@ -21,7 +21,12 @@ class NetworkCaptureService:
     def __init__(self):
         self.is_capturing = False
         self.packet_count = 0
+        self.dropped_packets = 0
         self.enrichment_service = DataEnrichmentService()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._packet_queue: Optional[asyncio.Queue] = None
+        self._consumer_task: Optional[asyncio.Task] = None
+        self._sniffer: Optional[AsyncSniffer] = None
         
     def process_packet(self, packet: Packet) -> Optional[Dict[str, Any]]:
         """
@@ -37,7 +42,7 @@ class NetworkCaptureService:
             # Basic packet info
             packet_data = {
                 "id": f"pkt-{self.packet_count}",
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "length": len(packet),
                 "summary": packet.summary(),
                 "protocol": "unknown",
@@ -46,7 +51,6 @@ class NetworkCaptureService:
                 "dest_ip": "unknown",
                 "dest_port": 0,
                 "flags": [],
-                "raw_data": str(packet)[:500]  # Truncate for storage
             }
 
             # Extract IP layer information
@@ -58,10 +62,6 @@ class NetworkCaptureService:
                     "ttl": ip_layer.ttl,
                     "protocol": ip_layer.proto
                 })
-
-                # Enrich source and dest IPs
-                packet_data["source_ip_enrichment"] = self.enrichment_service.enrich_ip(ip_layer.src)
-                packet_data["dest_ip_enrichment"] = self.enrichment_service.enrich_ip(ip_layer.dst)
 
                 # Protocol-specific parsing
                 if packet.haslayer(TCP):
@@ -175,40 +175,81 @@ class NetworkCaptureService:
             return
             
         interface = interface or settings.NETWORK_INTERFACE
-        
+
         logger.info(f"Starting packet capture on interface: {interface}")
-        
+
         try:
-            # Validate interface exists
+            # Support comma-separated interfaces, "any", or single interface
             available_interfaces = get_if_list()
-            if interface not in available_interfaces:
-                logger.error(f"Interface {interface} not found. Available: {available_interfaces}")
-                return
+            requested = [iface.strip() for iface in interface.split(",") if iface.strip()]
+            if requested == ["any"]:
+                iface_arg: Any = "any"
+            else:
+                valid = [iface for iface in requested if iface in available_interfaces]
+                if not valid:
+                    logger.error(f"Interface(s) {requested} not found. Available: {available_interfaces}")
+                    return
+                iface_arg = valid[0] if len(valid) == 1 else valid
                 
             self.is_capturing = True
             self.packet_count = 0
-            
+            self.dropped_packets = 0
+            self._loop = asyncio.get_running_loop()
+            self._packet_queue = asyncio.Queue(maxsize=1000)
+
             # Initialize message queue
             await message_queue.initialize()
-            
+
+            async def _consume_packets():
+                while self.is_capturing or (self._packet_queue and not self._packet_queue.empty()):
+                    try:
+                        packet_data = await asyncio.wait_for(self._packet_queue.get(), timeout=0.5)
+                    except asyncio.TimeoutError:
+                        continue
+                    try:
+                        if self.enrichment_service.enabled:
+                            src_ip = packet_data.get("source_ip")
+                            dst_ip = packet_data.get("dest_ip")
+                            if src_ip and src_ip != "unknown":
+                                packet_data["source_ip_enrichment"] = await asyncio.to_thread(
+                                    self.enrichment_service.enrich_ip, src_ip
+                                )
+                            if dst_ip and dst_ip != "unknown":
+                                packet_data["dest_ip_enrichment"] = await asyncio.to_thread(
+                                    self.enrichment_service.enrich_ip, dst_ip
+                                )
+                        await self.send_to_pipeline(packet_data)
+                    finally:
+                        self._packet_queue.task_done()
+
+            self._consumer_task = asyncio.create_task(_consume_packets())
+
+            def _enqueue_packet(packet_data: Dict[str, Any]):
+                if not self._packet_queue:
+                    return
+                try:
+                    self._packet_queue.put_nowait(packet_data)
+                except asyncio.QueueFull:
+                    self.dropped_packets += 1
+                    if self.dropped_packets % 100 == 1:
+                        logger.warning(f"Packet queue full; dropped {self.dropped_packets} packets.")
+
             def packet_handler(packet):
                 """Synchronous packet handler for scapy."""
-                if not self.is_capturing:
+                if not self.is_capturing or not self._loop:
                     return
-                    
                 packet_data = self.process_packet(packet)
                 if packet_data:
-                    # Create a task to handle async pipeline processing
-                    asyncio.create_task(self.send_to_pipeline(packet_data))
-            
-            # Start packet sniffing in a separate thread to avoid blocking
-            await asyncio.to_thread(
-                sniff,
-                iface=interface,
+                    self._loop.call_soon_threadsafe(_enqueue_packet, packet_data)
+
+            self._sniffer = AsyncSniffer(
+                iface=iface_arg,
                 prn=packet_handler,
                 store=0,
-                stop_filter=lambda x: not self.is_capturing
             )
+            self._sniffer.start()
+            while self.is_capturing and self._sniffer.running:
+                await asyncio.sleep(0.2)
             
         except PermissionError:
             logger.error("Permission denied: Please run with root/administrator privileges")
@@ -223,12 +264,26 @@ class NetworkCaptureService:
             
         finally:
             self.is_capturing = False
+            if self._sniffer and self._sniffer.running:
+                try:
+                    await asyncio.to_thread(self._sniffer.stop)
+                except Exception:
+                    pass
+            self._sniffer = None
+            if self._consumer_task:
+                await self._consumer_task
+                self._consumer_task = None
             logger.info("Packet capture stopped")
     
     def stop_capture(self):
         """Stop packet capture."""
         logger.info("Stopping packet capture...")
         self.is_capturing = False
+        if self._sniffer and self._sniffer.running:
+            try:
+                self._sniffer.stop()
+            except Exception:
+                pass
     
     def get_capture_stats(self) -> Dict[str, Any]:
         """Get current capture statistics."""

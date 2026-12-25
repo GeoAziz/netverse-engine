@@ -85,6 +85,58 @@ class MessageQueueService:
             if 'pubsub' in locals():
                 await pubsub.close()
     
+    async def publish_stream_event(
+        self, stream: str, event_data: Dict[str, Any], maxlen: int = 100000
+    ) -> Optional[str]:
+        """Publish a security-critical event to a durable Redis Stream."""
+        if not self.redis_client:
+            return None
+        try:
+            return await self.redis_client.xadd(
+                stream,
+                {"payload": json.dumps(event_data)},
+                maxlen=maxlen,
+                approximate=True,
+            )
+        except Exception as e:
+            logger.error(f"Failed to publish to stream {stream}: {e}")
+            return None
+
+    async def persist_trace_command(
+        self, trace_id: str, trace_data: Dict[str, Any], command: Dict[str, Any]
+    ) -> Optional[str]:
+        """Atomically persist trace state and enqueue its signed command."""
+        if not self.redis_client:
+            return None
+        try:
+            async with self.redis_client.pipeline(transaction=True) as pipe:
+                pipe.hset("obs:traces", trace_id, json.dumps(trace_data))
+                pipe.xadd(
+                    "obs:commands",
+                    {"payload": json.dumps(command)},
+                    maxlen=100000,
+                    approximate=True,
+                )
+                results = await pipe.execute()
+            return results[1]
+        except Exception as e:
+            logger.error("Failed to atomically persist trace command: %s", e)
+            return None
+
+    async def increment_rate_limit(self, key: str, window_seconds: int) -> int:
+        """Atomically increment a Redis counter with a first-use expiry."""
+        if not self.redis_client:
+            raise RuntimeError("Redis is unavailable")
+        script = """
+        local count = redis.call('INCR', KEYS[1])
+        if count == 1 then
+            redis.call('EXPIRE', KEYS[1], ARGV[1])
+        end
+        return count
+        """
+        result = await self.redis_client.eval(script, 1, key, window_seconds)
+        return int(result)
+
     async def close(self):
         """Close Redis connection."""
         if self.redis_client:

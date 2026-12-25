@@ -2,7 +2,7 @@ import requests
 import os
 
 # Use environment variable for API base or default to localhost
-API_URL = os.getenv("API_URL", "http://localhost:8000/api/v1")
+API_URL = os.getenv("API_URL", "http://localhost:18000/api/v1")
 
 # This token is a placeholder and will fail unless you provide a valid one.
 # In a real CI/CD pipeline, this would be a securely stored service account token.
@@ -20,6 +20,10 @@ def test_get_device_success():
         data = response.json()
         assert data["id"] == "example-device-id"
         assert "enrichment" in data
+
+def test_get_device_requires_authentication():
+    response = requests.get(f"{API_URL}/devices/example-device-id")
+    assert response.status_code == 401
 
 def test_get_device_not_found():
     """Tests fetching a non-existent device, expecting a 404 Not Found."""

@@ -33,6 +33,24 @@ USERS_TO_CREATE = [
         "password": "Password123",
         "role": "viewer",
         "display_name": "Viewer User"
+    },
+    {
+        "email": "responder@netverse.io",
+        "password": "NetVerseResponder!2026",
+        "role": "responder",
+        "display_name": "Incident Responder"
+    },
+    {
+        "email": "stakeholder@netverse.io",
+        "password": "NetVerseStakeholder!2026",
+        "role": "stakeholder",
+        "display_name": "External Stakeholder"
+    },
+    {
+        "email": "platform-admin@netverse.io",
+        "password": "NetVersePlatform!2026",
+        "role": "platform_admin",
+        "display_name": "Platform Administrator"
     }
 ]
 
@@ -85,7 +103,7 @@ async def seed_users():
             print(f"❌ An unexpected error occurred for user {email}: {e}")
             continue
         finally:
-            print(f"ℹ️  [INFO] Credentials for {email}: password='{password}' (for backend seeding only)")
+            print(f"ℹ️  [INFO] Seeded credentials for {email} (password redacted)")
 
         # Ensure user exists in Firestore database, syncing details
         if uid:
