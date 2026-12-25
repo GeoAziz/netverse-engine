@@ -1,2 +1,14 @@
+# Credentials & environment
 core/serviceAccountKey.json
 serviceAccountKey.json
+.env
+.env.*
+!.env.example
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+venv/
+.venv/
